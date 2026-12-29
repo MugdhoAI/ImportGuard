@@ -49,3 +49,7 @@ npm --prefix frontend run build
 Open an issue with steps to reproduce, expected vs. actual behaviour, and a minimal sample CSV with no personal data.
 
 By contributing, you agree that your contributions are licensed under the MIT License in `LICENSE`.
+
+## AI assistance policy
+
+AI tools may help you explore the codebase, understand an issue, draft code or documentation, and prepare tests. You remain responsible for the contribution: review every line, verify factual claims against primary sources, run the relevant checks, and be able to explain the change in review. Disclose AI assistance in your pull request. Do not submit bulk generated, copied, or unreviewed content, and do not use AI to inflate scope or labels. Pull requests that the author cannot explain or verify may be closed.
