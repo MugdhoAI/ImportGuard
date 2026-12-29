@@ -1,0 +1,16 @@
+[
+  {"headers":["Student ID","Email"],"target":"student_id","expected":"Student ID"},
+  {"headers":["Reg No","Address"],"target":"student_id","expected":"Reg No"},
+  {"headers":["E-mail","Phone"],"target":"email","expected":"E-mail"},
+  {"headers":["emial","Address"],"target":"email","expected":"emial"},
+  {"headers":["Mobile Number","Email"],"target":"phone","expected":"Mobile Number"},
+  {"headers":["DOB","Address"],"target":"date_of_birth","expected":"DOB"},
+  {"headers":["ZIP Code","City"],"target":"postal_code","expected":"ZIP Code"},
+  {"headers":["Full Name","Email"],"target":"full_name","expected":"Full Name"},
+  {"headers":["Date Paid","Amount"],"target":"payment_date","expected":"Date Paid"},
+  {"headers":["Paid","Amount"],"target":"payment_status","expected":"Paid"},
+  {"headers":["Name","Address"],"target":"nickname","expected":null},
+  {"headers":["City","Country"],"target":"email","expected":null},
+  {"headers":["Amount","Price"],"target":"student_id","expected":null},
+  {"headers":["Address","Country"],"target":"payment_date","expected":null}
+]

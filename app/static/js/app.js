@@ -13,6 +13,7 @@
   let profile = null;
   let previewExpanded = false;
   let mappings = [];
+  let suggestions = [];
   let signedIn = null;
   fetch('/api/auth/me').then(r=>r.json()).then(d=>{signedIn=!!d.authenticated;}).catch(()=>{signedIn=null;});
   const defaultSchema = [
@@ -70,7 +71,7 @@
     try {
       const response=await fetch('/api/profile',{method:'POST',body:form});
       const body=await response.json(); if(!response.ok) throw new Error(body.detail||'Could not read this CSV.');
-      profile=body; $('profileSummary').hidden=false;
+      profile=body; mappings=[]; suggestions=[]; $('profileSummary').hidden=false;
       const preview=Array.isArray(body.preview)?body.preview:[];
       const previewTable=preview.length?`<div class="table-scroll"><table class="preview-table"><caption>First ${preview.length} of ${body.row_count} rows</caption><thead><tr>${body.headers.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${preview.map(row=>`<tr>${body.headers.map(h=>`<td>${esc(row[h]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'';
       $('profileSummary').innerHTML=`<strong>${body.row_count} data rows</strong> · ${body.headers.length} columns<div class="summary-columns">${body.columns.map(c=>`<span>${esc(c.name)} <small>${c.empty_count} blank</small></span>`).join('')}</div>${previewTable}<p class="hint">Up to 3 sample values per column (shown locally): ${body.columns.map(c=>`${esc(c.name)}: ${c.samples.map(v=>`“${esc(v)}”`).join(', ')}`).join(' · ')}</p>`;
@@ -92,7 +93,33 @@
       const ops=['identity','trim','collapse_whitespace','lowercase','uppercase'];operation.innerHTML=ops.map(op=>`<option value="${op}" ${op===prior.operation?'selected':''}>${op.replaceAll('_',' ')}</option>`).join('');
       const persist=()=>{mappings=mappings.filter(m=>m.target_field!==field.name);mappings.push({source_column:source.value||null,target_field:field.name,operation:operation.value,needs_review:true});$('approveMappings').checked=false;};
       source.addEventListener('change',persist);operation.addEventListener('change',persist);
-      row.append(label,source,operation);container.append(row);
+      row.append(label,source,operation);
+
+      const suggestion=suggestions.find(m=>m.target_field===field.name);
+
+      if(suggestion && typeof suggestion.confidence_score==='number'){
+        const details=document.createElement('small');
+        details.className='mapping-confidence';
+
+        const percent=Math.round(suggestion.confidence_score*100);
+        const reasons=(suggestion.reasons||[]).join(', ').replaceAll('_',' ');
+        const candidate=suggestion.source_column||'No available match';
+
+        details.textContent=`Suggested: ${candidate} — ${percent}% (${suggestion.confidence}) · ${reasons}`;
+
+        if(suggestion.confidence==='low'){
+          details.textContent+=' · Manual selection required';
+        }
+
+        if(suggestion.runner_up){
+          const alternative=suggestion.runner_up;
+          details.textContent+=` · Alternative: ${alternative.source_column} (${Math.round(alternative.confidence_score*100)}%)`;
+        }
+
+        row.append(details);
+      }
+
+      container.append(row);
     });
     $('processButton').disabled=!csvFile;
   }
@@ -108,7 +135,14 @@
   async function requestMappings(mode) {
     clearError('mappingError'); if(!csvFile){showError('mappingError','Choose a CSV first.');return;}
     const form=new FormData();form.append('file',csvFile);form.append('schema_data',JSON.stringify(getSchema()));form.append('mode',mode);form.append('include_samples',String($('sampleConsent').checked));
-    try{const response=await fetch('/api/suggest-mappings',{method:'POST',body:form});const body=await response.json();if(!response.ok)throw new Error(body.detail||'Mapping suggestion failed.');mappings=body.mappings;renderMappings(mappings);$('approveMappings').checked=false;updateProgress(2);}catch(error){showError('mappingError',error.message);}
+    try{const response=await fetch('/api/suggest-mappings',{method:'POST',body:form});const body=await response.json();if(!response.ok)throw new Error(body.detail||'Mapping suggestion failed.');suggestions=body.mappings;
+      mappings=suggestions.map(item=>({
+        source_column:item.confidence==='low'?null:item.source_column,
+        target_field:item.target_field,
+        operation:item.operation||'identity',
+        needs_review:true
+      }));
+      renderMappings(mappings);$('approveMappings').checked=false;updateProgress(2);}catch(error){showError('mappingError',error.message);}
   }
   $('localSuggest').addEventListener('click',()=>requestMappings('local'));
   $('metaSuggest').addEventListener('click',()=>requestMappings('meta'));
@@ -133,7 +167,7 @@
       try{const response=await fetch('/api/replay',{method:'POST',body:form});if(!response.ok){const data=await response.json();throw new Error(data.detail||'Recipe replay failed.');}download(await response.blob(),'importguard-replay.zip');$('replayMessage').className='message success';$('replayMessage').textContent=`Replay complete: ${response.headers.get('X-Accepted-Rows')} accepted, ${response.headers.get('X-Rejected-Rows')} rejected. No model request was made.`;$('replayMessage').hidden=false;}catch(error){$('replayMessage').className='message error';$('replayMessage').textContent=error.message;$('replayMessage').hidden=false;}finally{$('replayButton').disabled=false;}
     });source.click();
   });
-  $('resetButton').addEventListener('click',()=>{csvFile=null;profile=null;mappings=[];previewExpanded=false;csvInput.value='';sourceActions?.classList.remove('has-file');$('fileName').textContent='No file selected';$('qualityIcon').classList.remove('is-ready');$('qualityIcon').textContent='·';qualityTitle.textContent='Waiting for a file';qualityDetails.textContent='Your file profile and row checks will appear here.';$('previewAction').disabled=true;$('previewAction').innerHTML='View profile rows <span aria-hidden="true">→</span>';$('profileSummary').hidden=true;$('approveMappings').checked=false;$('resultSummary').hidden=true;['profileError','mappingError','processError'].forEach(clearError);renderSchema(defaultSchema);updateProgress(0);});
+  $('resetButton').addEventListener('click',()=>{csvFile=null;profile=null;mappings=[];suggestions=[];previewExpanded=false;csvInput.value='';sourceActions?.classList.remove('has-file');$('fileName').textContent='No file selected';$('qualityIcon').classList.remove('is-ready');$('qualityIcon').textContent='·';qualityTitle.textContent='Waiting for a file';qualityDetails.textContent='Your file profile and row checks will appear here.';$('previewAction').disabled=true;$('previewAction').innerHTML='View profile rows <span aria-hidden="true">→</span>';$('profileSummary').hidden=true;$('approveMappings').checked=false;$('resultSummary').hidden=true;['profileError','mappingError','processError'].forEach(clearError);renderSchema(defaultSchema);updateProgress(0);});
   $('previewAction')?.addEventListener('click',()=>{if(!profile)return;previewExpanded=!previewExpanded;renderFileOverview(profile);});
   continueSourceButton?.addEventListener('click',()=>{updateProgress(1);$('schema-heading').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});});
   dataPreview && (dataPreview.innerHTML='<p class="preview-empty">Upload a CSV to preview its first rows.</p>');

@@ -27,7 +27,7 @@
       <div class="mapping-controls"><button class="button button-secondary" id="localSuggest" type="button">Suggest locally</button><button class="button button-secondary" id="metaSuggest" type="button" {% if not meta_enabled %}disabled title="Enable ALLOW_META_API_CALLS and configure MODEL_API_KEY on the server"{% endif %}>Suggest with Meta AI · {% if meta_enabled %}live request enabled{% else %}unavailable{% endif %}</button></div>
       <label class="consent-row"><input id="sampleConsent" type="checkbox"><span>Include up to 3 example values per column in the Meta request. These examples may contain personal or confidential data.</span></label>
       <div id="mappingError" class="message error" role="alert" hidden></div><div id="mappingTable" class="mapping-list"><p class="empty-state">Load a CSV and target fields to begin mapping.</p></div>
-      <p class="hint">Local suggestions use normalized header names, not AI. Every suggestion must be reviewed.</p>
+      <p class="hint">Local suggestions use header similarity, synonyms and sample type compatibility, not AI. Every suggestion must be reviewed.</p>
     </section>
     <section class="panel review-panel" aria-labelledby="review-heading"><div class="panel-heading"><span class="panel-index">04</span><div><h2 id="review-heading">Validate and export</h2><p>Run deterministic checks against your reviewed mapping</p></div></div>
       <div class="approval-row"><label><input id="approveMappings" type="checkbox"> I reviewed and approve these mappings and operations</label></div>

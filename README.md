@@ -100,3 +100,35 @@ ImportGuard is an MVP built as a hackathon and portfolio project, currently at v
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+### Local mapping suggestions
+
+ImportGuard provides deterministic mapping suggestions without
+requiring an external AI model or API key.
+
+The suggestion engine combines:
+
+- Normalized header matching.
+- A curated synonym dictionary.
+- Fuzzy header similarity.
+- Type compatibility using up to 20 sampled rows.
+- One-to-one source assignment with deterministic conflict resolution.
+
+Suggestions include a confidence score, matching reasons, and
+a runner-up candidate when available.
+
+Confidence levels:
+
+- High: 85% or above.
+- Medium: 65% to below 85%.
+- Low: below 65%; manual selection is required.
+
+Scores are heuristic estimates, not calibrated probabilities.
+All mappings require user review before processing.
+
+The labelled evaluation fixture enforces minimum precision and
+recall thresholds of 90%.
+
+Run the evaluation with:
+
+    python -m pytest tests/test_mapping_evaluation.py -q -s
