@@ -97,10 +97,6 @@ npm --prefix frontend run build
 
 ImportGuard is an MVP built as a hackathon and portfolio project, currently at v1.0.0. Mapping suggestions can be wrong, which is why a person reviews them before anything runs. Validation checks the rules you pick; it cannot judge whether a record is true. Please do not use it with confidential or regulated data unless your own setup has been reviewed first.
 
-## License
-
-MIT. See [LICENSE](LICENSE).
-
 ### Local mapping suggestions
 
 ImportGuard provides deterministic mapping suggestions without
@@ -132,3 +128,7 @@ recall thresholds of 90%.
 Run the evaluation with:
 
     python -m pytest tests/test_mapping_evaluation.py -q -s
+
+## License
+
+MIT. See [LICENSE](LICENSE).
