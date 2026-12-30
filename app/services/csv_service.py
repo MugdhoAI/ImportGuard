@@ -13,6 +13,12 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.models.schemas import MappingEntry, Recipe, TargetField
+from app.services.mapping_suggestions import (
+    confidence_level,
+    header_score,
+    resolve_conflicts,
+    type_adjustment,
+)
 
 
 class CSVError(ValueError):
@@ -235,19 +241,75 @@ def load_recipe(data: bytes) -> Recipe:
         raise CSVError("Recipe is invalid or uses an unsupported version or operation.") from exc
 
 
-def suggest_local(headers: list[str], schema: list[TargetField]) -> list[dict[str, Any]]:
-    normalized = {re.sub(r"[^a-z0-9]", "", h.lower()): h for h in headers}
-    suggestions = []
+def suggest_local(
+    headers: list[str],
+    schema: list[TargetField],
+    samples: dict[str, list[str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Rank local mapping candidates without using an external model."""
+    samples = samples or {}
+    candidates = []
+    details = {}
+
     for field in schema:
-        key = re.sub(r"[^a-z0-9]", "", field.name.lower())
-        suggestions.append(
-            {
-                "source_column": normalized.get(key),
-                "target_field": field.name,
-                "operation": "identity",
-                "needs_review": True,
-                "confidence": "medium" if key in normalized else "low",
-                "note": "Local normalized-header suggestion; review before processing.",
-            }
+        for source in headers:
+            score, reason = header_score(source, field.name)
+            if score <= 0:
+                continue
+
+            adjustment, type_reason = type_adjustment(
+                samples.get(source, []),
+                lambda value: _validate_value(value, field),
+            )
+
+            score = round(max(0.0, min(1.0, score + adjustment)), 3)
+            if score <= 0:
+                continue
+
+            reasons = [reason]
+            if type_reason != "no_samples":
+                reasons.append(type_reason)
+
+            candidates.append((score, field.name, source))
+            details[(field.name, source)] = (score, reasons)
+
+    assigned = resolve_conflicts(candidates)
+    suggestions = []
+
+    for field in schema:
+        source = assigned.get(field.name)
+        score, reasons = details.get(
+            (field.name, source), (0.0, ["no_match"])
         )
+
+        alternatives = sorted(
+            (
+                (candidate_score, candidate_source)
+                for candidate_score, target, candidate_source in candidates
+                if target == field.name and candidate_source != source
+            ),
+            key=lambda item: (-item[0], item[1]),
+        )
+
+        runner_up = None
+        if alternatives:
+            alternative_score, alternative_source = alternatives[0]
+            runner_up = {
+                "source_column": alternative_source,
+                "confidence_score": alternative_score,
+                "reasons": details[(field.name, alternative_source)][1],
+            }
+
+        suggestions.append({
+            "source_column": source,
+            "target_field": field.name,
+            "operation": "identity",
+            "needs_review": True,
+            "confidence": confidence_level(score),
+            "confidence_score": score,
+            "reasons": reasons,
+            "runner_up": runner_up,
+            "note": "Local mapping suggestion; review before processing.",
+        })
+
     return suggestions

@@ -6,7 +6,7 @@ def test_suggest_local_matches_exact_headers():
     schema = [TargetField(name="student_id"), TargetField(name="name")]
     suggestions = suggest_local(["student_id", "name"], schema)
     assert [s["source_column"] for s in suggestions] == ["student_id", "name"]
-    assert [s["confidence"] for s in suggestions] == ["medium", "medium"]
+    assert [s["confidence"] for s in suggestions] == ["high", "high"]
 
 
 def test_suggest_local_matches_after_normalization():
@@ -21,7 +21,7 @@ def test_suggest_local_matches_after_normalization():
         "Full-Name",
         "PAYMENT DATE",
     ]
-    assert all(s["confidence"] == "medium" for s in suggestions)
+    assert all(s["confidence"] == "high" for s in suggestions)
 
 
 def test_suggest_local_unmatched_field_gets_no_source_and_low_confidence():
@@ -45,3 +45,96 @@ def test_suggest_local_with_no_headers_returns_low_confidence_for_all():
     suggestions = suggest_local([], schema)
     assert suggestions[0]["source_column"] is None
     assert suggestions[0]["confidence"] == "low"
+
+
+def test_synonym_suggestion():
+    result = suggest_local(
+        ["Reg No"], [TargetField(name="student_id")]
+    )[0]
+
+    assert result["source_column"] == "Reg No"
+    assert result["confidence_score"] == 0.90
+    assert result["reasons"] == ["synonym"]
+
+
+def test_fuzzy_suggestion():
+    result = suggest_local(
+        ["emial"], [TargetField(name="email")]
+    )[0]
+
+    assert result["source_column"] == "emial"
+    assert "fuzzy" in result["reasons"]
+
+
+def test_compatible_samples_increase_confidence():
+    result = suggest_local(
+        ["age"],
+        [TargetField(name="age", type="integer")],
+        {"age": ["21", "25"]},
+    )[0]
+
+    assert result["confidence_score"] == 1.0
+    assert "type_match" in result["reasons"]
+
+
+def test_incompatible_samples_reduce_confidence():
+    result = suggest_local(
+        ["age"],
+        [TargetField(name="age", type="integer")],
+        {"age": ["invalid"]},
+    )[0]
+
+    assert result["confidence_score"] == 0.70
+    assert "type_mismatch" in result["reasons"]
+
+
+def test_conflicting_sources_are_assigned_only_once():
+    results = suggest_local(
+        ["Student Name", "Full Name"],
+        [
+            TargetField(name="student_name"),
+            TargetField(name="full_name"),
+        ],
+    )
+
+    sources = [result["source_column"] for result in results]
+
+    assert len(sources) == len(set(sources))
+    assert sources == ["Student Name", "Full Name"]
+    assert results[0]["runner_up"]["source_column"] == "Full Name"
+
+
+def test_conflict_without_available_alternative():
+    results = suggest_local(
+        ["Student Name"],
+        [
+            TargetField(name="student_name"),
+            TargetField(name="full_name"),
+        ],
+    )
+
+    assert results[0]["source_column"] == "Student Name"
+    assert results[1]["source_column"] is None
+    assert results[1]["confidence"] == "low"
+
+
+def test_suggestions_are_deterministic():
+    headers = ["Reg No", "Student ID", "Email"]
+    schema = [
+        TargetField(name="student_id"),
+        TargetField(name="email"),
+    ]
+
+    assert suggest_local(headers, schema) == suggest_local(
+        list(reversed(headers)), schema
+    )
+
+
+def test_low_confidence_fuzzy_candidate():
+    result = suggest_local(
+        ["emailxyz"], [TargetField(name="email")]
+    )[0]
+
+    assert result["source_column"] == "emailxyz"
+    assert result["confidence"] == "low"
+    assert result["needs_review"] is True

@@ -111,3 +111,61 @@ def test_manual_suggestions_work_and_meta_path_stays_disabled():
     )
     assert meta.status_code == 503
     assert "disabled" in meta.json()["detail"]
+
+
+def test_local_suggestion_metadata_and_offline_operation(monkeypatch):
+    def unexpected_model_call(*args, **kwargs):
+        raise AssertionError("Local suggestions must not call Meta")
+
+    monkeypatch.setattr(
+        "app.api.routes.suggest_mappings", unexpected_model_call
+    )
+
+    response = client.post(
+        "/api/suggest-mappings",
+        files={"file": ("data.csv", b"Reg No,Age\n001,21\n002,25\n")},
+        data={
+            "schema_data": json.dumps([
+                {"name": "student_id", "type": "string"},
+                {"name": "age", "type": "integer"},
+            ]),
+            "mode": "local",
+            "include_samples": "false",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source"] == "local"
+
+    student, age = body["mappings"]
+
+    assert student["source_column"] == "Reg No"
+    assert "synonym" in student["reasons"]
+    assert student["needs_review"] is True
+
+    assert age["confidence_score"] == 1.0
+    assert age["confidence"] == "high"
+    assert "type_match" in age["reasons"]
+
+
+def test_local_suggestions_resolve_source_conflicts():
+    response = client.post(
+        "/api/suggest-mappings",
+        files={"file": ("data.csv", b"Student Name\nAmina\n")},
+        data={
+            "schema_data": json.dumps([
+                {"name": "student_name"},
+                {"name": "full_name"},
+            ]),
+            "mode": "local",
+        },
+    )
+
+    assert response.status_code == 200
+    first, second = response.json()["mappings"]
+
+    assert first["source_column"] == "Student Name"
+    assert second["source_column"] is None
+    assert second["confidence"] == "low"
+    assert second["runner_up"]["source_column"] == "Student Name"

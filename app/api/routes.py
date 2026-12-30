@@ -179,7 +179,16 @@ async def mappings(
     parsed = parse_or_http(await read_upload(file))
     schema = json_model(schema_data, list, "schema")
     if mode == "local":
-        return {"source": "local", "mappings": suggest_local(parsed["headers"], schema)}
+        local_samples = {
+            header: [row[header] for row in parsed["rows"][:20]]
+            for header in parsed["headers"]
+        }
+        return {
+            "source": "local",
+            "mappings": suggest_local(
+                parsed["headers"], schema, local_samples
+            ),
+        }
     if mode != "meta":
         raise HTTPException(400, "Unknown mapping mode.")
     samples = {c["name"]: c["samples"] for c in parsed["columns"]} if include_samples else None
