@@ -102,3 +102,20 @@ No new mock, placeholder, fake, or illustrative product behavior was introduced.
 - Handoff: `design/` as-built package (notes, screen index, component inventory, implementation map, Figma unblock steps). No `.fig` claimed.
 - DESIGN APPROVAL REQUESTED: the as-built interior (`visual-qa/*.png` + `design/`) is submitted for owner review. Figma file work remains blocked (see `design/FIGMA_UNBLOCK.md`). On approval, Figma becomes source of truth and implementation reconciles to it.
 - Independent QA limitation: no separate QA agent exists in this session; QA was a labeled manual pass (tests + static checks + screenshot review) by the implementer. Owner browser run still required.
+
+## Duplicate detection checkpoint — 2026-12-31
+
+- Scope: Issue #8, reviewer-approved duplicate detection.
+- Branch: feat/8-duplicate-detection.
+- Implemented reviewer-selected composite keys and keep-first,
+  keep-last, and reject-all strategies.
+- Duplicate groups and source row numbers are displayed before approval.
+- Excluded records remain in rejected.csv with rejection reasons.
+- Deduplication rules persist in recipe.json; legacy recipes remain supported.
+- Approval fingerprints bind the input, mappings, and duplicate rules.
+  They are deterministic, not signed or single-use authorization tokens.
+- Verification: 175 tests reported passing, Ruff clean,
+  JavaScript syntax check and manual browser smoke test completed.
+- No new dependencies or environment variables.
+- AI assistance: ChatGPT assisted with implementation and test development.
+- Remaining: final verification, commit, push, and PR review.

@@ -33,11 +33,28 @@ class MappingEntry(BaseModel):
     note: str = Field(default="", max_length=240)
 
 
+class DeduplicationRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key_fields: list[str] = Field(min_length=1, max_length=100)
+    strategy: Literal["keep-first", "keep-last", "reject-all"]
+
+    @field_validator("key_fields")
+    @classmethod
+    def validate_key_fields(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() for value in values):
+            raise ValueError("Duplicate key fields cannot be blank")
+        if len(values) != len(set(values)):
+            raise ValueError("Duplicate key fields must be unique")
+        return values
+
+
 class Recipe(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     version: Literal[1] = 1
     schema_fields: list[TargetField] = Field(alias="schema")
     mappings: list[MappingEntry]
+    deduplication: DeduplicationRule | None = None
 
 
 class Proposal(BaseModel):
