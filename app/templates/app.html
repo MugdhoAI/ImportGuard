@@ -31,6 +31,43 @@
     </section>
     <section class="panel review-panel" aria-labelledby="review-heading"><div class="panel-heading"><span class="panel-index">04</span><div><h2 id="review-heading">Validate and export</h2><p>Run deterministic checks against your reviewed mapping</p></div></div>
       <div class="approval-row"><label><input id="approveMappings" type="checkbox"> I reviewed and approve these mappings and operations</label></div>
+      <fieldset class="approval-row">
+        <legend>Duplicate detection (optional)</legend>
+        <label>
+          <input id="enableDeduplication" type="checkbox">
+          Detect duplicate records
+        </label>
+        <div id="deduplicationOptions" hidden>
+          <p>Select one or more target fields as duplicate keys.</p>
+          <div id="duplicateKeyFields"></div>
+          <label for="duplicateStrategy">Duplicate strategy</label>
+          <select id="duplicateStrategy">
+            <option value="keep-first">Keep first</option>
+            <option value="keep-last">Keep last</option>
+            <option value="reject-all">Reject all duplicates</option>
+          </select>
+          <p class="hint">
+            Excluded records will appear in rejected.csv.
+            No duplicates are removed without your approval.
+          </p>
+        </div>
+      </fieldset>
+
+      <dialog id="duplicateReviewDialog" aria-labelledby="duplicateReviewTitle">
+        <h2 id="duplicateReviewTitle">Review duplicate groups</h2>
+        <p id="duplicateReviewSummary" role="status"></p>
+        <div id="duplicateReviewGroups"
+             style="max-height:40vh;overflow:auto"></div>
+        <form method="dialog">
+          <button class="button button-secondary" value="cancel">
+            Cancel
+          </button>
+          <button class="button" value="approve">
+            Approve strategy and export
+          </button>
+        </form>
+      </dialog>
+
       <div id="processError" class="message error" role="alert" hidden></div><div id="resultSummary" class="result-summary" role="status" hidden></div>
       <button class="button" id="processButton" type="button" disabled>Validate &amp; download package <span aria-hidden="true">↓</span></button>
       <p class="hint">Package includes accepted.csv, rejected.csv, recipe.json, and report.json. Spreadsheet formula-leading values are prefixed with an apostrophe in exports for safety.</p>

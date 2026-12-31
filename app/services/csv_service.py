@@ -12,7 +12,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.models.schemas import MappingEntry, Recipe, TargetField
+from app.models.schemas import DeduplicationRule, MappingEntry, Recipe, TargetField
+from app.services.deduplication import duplicate_rejections, find_duplicate_groups
 from app.services.mapping_suggestions import (
     confidence_level,
     header_score,
@@ -147,11 +148,24 @@ def _validate_value(value: str, field: TargetField) -> str | None:
 
 
 def process_csv(
-    parsed: dict[str, Any], schema: list[TargetField], mappings: list[MappingEntry]
+    parsed: dict[str, Any],
+    schema: list[TargetField],
+    mappings: list[MappingEntry],
+    *,
+    deduplication: DeduplicationRule | None = None,
+    deduplication_approved: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     validate_plan(parsed["headers"], schema, mappings)
     by_target = {m.target_field: m for m in mappings}
     accepted, rejected = [], []
+    accepted_sources = []
+    duplicate_groups = []
+    duplicate_rows_rejected = 0
+
+    if deduplication is not None:
+        target_names = {field.name for field in schema}
+        if not set(deduplication.key_fields).issubset(target_names):
+            raise CSVError("Deduplication references an unknown target field.")
     for index, source in enumerate(parsed["rows"]):
         source_number = parsed.get("row_numbers", list(range(2, parsed["row_count"] + 2)))[index]
         output, errors = {}, []
@@ -176,12 +190,106 @@ def process_csv(
             )
         else:
             accepted.append(output)
-    recipe = Recipe(schema=schema, mappings=mappings).model_dump(mode="json", by_alias=True)
+            accepted_sources.append((source_number, source))
+    if deduplication is not None:
+        groups = find_duplicate_groups(
+            accepted, deduplication.key_fields
+        )
+        duplicate_groups = [
+            {
+                "key": {
+                    field: accepted[group[0]][field]
+                    for field in deduplication.key_fields
+                },
+                "source_row_numbers": [
+                    accepted_sources[index][0] for index in group
+                ],
+                "differing_fields": [
+                    field.name
+                    for field in schema
+                    if len({
+                        accepted[index][field.name] for index in group
+                    }) > 1
+                ],
+                "rows": [
+                    {
+                        "source_row_number": accepted_sources[index][0],
+                        "values": accepted[index],
+                    }
+                    for index in group
+                ],
+            }
+            for group in groups
+        ]
+
+        excluded = duplicate_rejections(
+            groups,
+            deduplication,
+            approved=deduplication_approved,
+        )
+
+        duplicate_rows_rejected = len(excluded)
+        rejection_reasons = {}
+
+        for group in groups:
+            if deduplication.strategy == "keep-first":
+                kept = accepted_sources[group[0]][0]
+            elif deduplication.strategy == "keep-last":
+                kept = accepted_sources[group[-1]][0]
+            else:
+                kept = None
+
+            detail = (
+                f"kept source row {kept}"
+                if kept is not None
+                else "no row was kept"
+            )
+
+            for index in group:
+                if index in excluded:
+                    rejection_reasons[index] = (
+                        f"Duplicate record: {deduplication.strategy}; {detail}"
+                    )
+
+        retained = []
+        for index, record in enumerate(accepted):
+            if index not in excluded:
+                retained.append(record)
+                continue
+
+            source_number, source = accepted_sources[index]
+            rejected.append(
+                {
+                    **source,
+                    "_source_row_number": str(source_number),
+                    "_errors": json.dumps(
+                        [rejection_reasons[index]],
+                        ensure_ascii=False,
+                    ),
+                }
+            )
+
+        accepted = retained
+        rejected.sort(key=lambda row: int(row["_source_row_number"]))
+
+    recipe = Recipe(
+        schema=schema,
+        mappings=mappings,
+        deduplication=deduplication,
+    ).model_dump(mode="json", by_alias=True)
+
+    if deduplication is None:
+        recipe.pop("deduplication", None)
     report = {
         "created_at": datetime.now(UTC).isoformat(),
         "input_rows": parsed["row_count"],
         "accepted_rows": len(accepted),
         "rejected_rows": len(rejected),
+        "duplicate_groups": len(duplicate_groups),
+        "duplicate_rows_detected": sum(
+            len(group["source_row_numbers"]) for group in duplicate_groups
+        ),
+        "duplicate_rows_rejected": duplicate_rows_rejected,
         "input_sha256": parsed["sha256"],
         "recipe_version": 1,
         "mapping_count": len(mappings),
@@ -193,6 +301,7 @@ def process_csv(
         "recipe": recipe,
         "report": report,
         "source_headers": parsed["headers"],
+        "duplicate_groups": duplicate_groups,
     }, report
 
 

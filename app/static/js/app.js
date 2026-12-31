@@ -78,7 +78,161 @@
        sourceActions?.classList.add('has-file'); previewExpanded=false; renderFileOverview(body); renderMappings(); $('processButton').disabled=false; $('approveMappings').checked=false;
     } catch(error) { csvFile=null; profile=null; sourceActions?.classList.remove('has-file'); $('fileName').textContent='No file selected'; showError('profileError',error.message); }
   }
+  function renderDuplicateKeys() {
+    const container = $('duplicateKeyFields');
+    const selected = new Set(
+      [...container.querySelectorAll('input:checked')].map(el => el.value)
+    );
+
+    container.replaceChildren();
+
+    getSchema().forEach(field => {
+      if (!field.name) return;
+
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+
+      checkbox.type = 'checkbox';
+      checkbox.value = field.name;
+      checkbox.checked = selected.has(field.name);
+
+      label.append(checkbox, document.createTextNode(' ' + field.name));
+      container.append(label, document.createElement('br'));
+    });
+  }
+
+  $('enableDeduplication').addEventListener('change', () => {
+    $('deduplicationOptions').hidden = !$('enableDeduplication').checked;
+  });
+
+  function getDeduplicationRule() {
+    if (!$('enableDeduplication').checked) return null;
+
+    const keyFields = [
+      ...$('duplicateKeyFields').querySelectorAll('input:checked')
+    ].map(el => el.value);
+
+    if (!keyFields.length) {
+      throw new Error('Select at least one duplicate key field.');
+    }
+
+    return {
+      key_fields: keyFields,
+      strategy: $('duplicateStrategy').value,
+    };
+  }
+
+  async function reviewDuplicateGroups(preview) {
+    const dialog = $('duplicateReviewDialog');
+    const container = $('duplicateReviewGroups');
+    const groups = preview.duplicate_groups || [];
+
+    container.replaceChildren();
+
+    $('duplicateReviewSummary').textContent =
+      `${groups.length} duplicate group(s). Strategy: ${preview.strategy}.`;
+
+    groups.forEach((group, index) => {
+      const section = document.createElement('section');
+      const heading = document.createElement('strong');
+      const keys = document.createElement('p');
+      const rows = document.createElement('p');
+
+      heading.textContent = `Group ${index + 1}`;
+      keys.textContent = Object.entries(group.key)
+        .map(([field, value]) => `${field}: ${value}`).join(' | ');
+      rows.textContent = `Source rows: ${group.source_row_numbers.join(', ')}`;
+
+      section.append(heading, keys, rows);
+
+      const differingFields = group.differing_fields || [];
+      const records = group.rows || [];
+      const differences = document.createElement('p');
+
+      differences.textContent = differingFields.length
+        ? `Differing fields: ${differingFields.join(', ')}`
+        : 'All mapped field values are identical.';
+
+      section.append(differences);
+
+      if (records.length) {
+        const fields = Object.keys(records[0].values);
+        const wrapper = document.createElement('div');
+        wrapper.style.overflowX = 'auto';
+
+        const table = document.createElement('table');
+        const head = table.createTHead().insertRow();
+
+        ['Source row', ...fields].forEach(field => {
+          const th = document.createElement('th');
+          th.scope = 'col';
+          th.textContent = field;
+          head.append(th);
+        });
+
+        const body = table.createTBody();
+
+        records.forEach(record => {
+          const row = body.insertRow();
+          row.insertCell().textContent = record.source_row_number;
+
+          fields.forEach(field => {
+            const cell = row.insertCell();
+            const value = record.values[field] ?? '';
+
+            if (differingFields.includes(field)) {
+              const mark = document.createElement('mark');
+              mark.textContent = value || '(empty)';
+              cell.append(mark);
+            } else {
+              cell.textContent = value;
+            }
+          });
+        });
+
+        wrapper.append(table);
+        section.append(wrapper);
+      }
+      container.append(section);
+    });
+
+    return new Promise(resolve => {
+      dialog.returnValue = 'cancel';
+      dialog.addEventListener('close', () => {
+        resolve(dialog.returnValue === 'approve');
+      }, {once: true});
+      dialog.showModal();
+    });
+  }
+
+  async function reviewedExport(endpoint, form) {
+    form.set('preview_only', 'true');
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      body: form,
+    });
+
+    const preview = await response.json();
+
+    if (!response.ok) {
+      throw new Error(preview.detail || 'Duplicate preview failed.');
+    }
+
+    if (preview.approval_token) {
+      const approved = await reviewDuplicateGroups(preview);
+      if (!approved) return null;
+
+      form.set('approval_token', preview.approval_token);
+    }
+
+    form.delete('preview_only');
+
+    return fetch(endpoint, {method: 'POST', body: form});
+  }
+
   function renderMappings(values=mappings) {
+    renderDuplicateKeys();
     mappings=values;
     const container=$('mappingTable'); container.replaceChildren();
     const schema=getSchema();
@@ -158,16 +312,33 @@
     if(selected.some(m=>!m.source_column&&schema.find(f=>f.name===m.target_field)?.required)){showError('processError','Map every required field before processing.');return;}
     const form=new FormData();form.append('file',csvFile);form.append('schema_data',JSON.stringify(schema));form.append('mappings_json',JSON.stringify(selected));
     const button=$('processButton');button.disabled=true;button.firstChild.textContent='Processing… ';
-    try{const response=await fetch('/api/process',{method:'POST',body:form});if(!response.ok){const data=await response.json();throw new Error(data.detail||'Processing failed.');}const blob=await response.blob();download(blob,'importguard-export.zip');const accepted=response.headers.get('X-Accepted-Rows');const rejected=response.headers.get('X-Rejected-Rows');const exportId=response.headers.get('X-Export-Id');const summary=$('resultSummary');summary.innerHTML=`<strong>${accepted}</strong> accepted · <strong>${rejected}</strong> rejected<br><span>Every input row is accounted for. ZIP package downloaded.${exportId?` Saved to <a href="/dashboard">history</a>.${signedIn===false?' <a href="/signup">Create a free account</a> to keep it.':''}`:''}</span>`;summary.hidden=false;updateProgress(3);}catch(error){showError('processError',error.message);}finally{button.disabled=false;button.firstChild.textContent='Validate & download package ';}
+    try{
+      const rule = getDeduplicationRule();
+      if (rule) form.set('deduplication_json', JSON.stringify(rule));
+
+      const response = rule
+        ? await reviewedExport('/api/process', form)
+        : await fetch('/api/process', {method:'POST',body:form});
+
+      if (!response) return;
+      if(!response.ok){const data=await response.json();throw new Error(data.detail||'Processing failed.');}const blob=await response.blob();download(blob,'importguard-export.zip');const accepted=response.headers.get('X-Accepted-Rows');const rejected=response.headers.get('X-Rejected-Rows');const exportId=response.headers.get('X-Export-Id');const summary=$('resultSummary');summary.innerHTML=`<strong>${accepted}</strong> accepted · <strong>${rejected}</strong> rejected<br><span>Every input row is accounted for. ZIP package downloaded.${exportId?` Saved to <a href="/dashboard">history</a>.${signedIn===false?' <a href="/signup">Create a free account</a> to keep it.':''}`:''}</span>`;summary.hidden=false;updateProgress(3);}catch(error){showError('processError',error.message);}finally{button.disabled=false;button.firstChild.textContent='Validate & download package ';}
   });
   function download(blob,name){const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   $('recipeFile').addEventListener('change',()=>{$('replayButton').disabled=!$('recipeFile').files.length;});
   $('replayButton').addEventListener('click',()=>{
     const source=document.createElement('input');source.type='file';source.accept='.csv,text/csv';source.addEventListener('change',async()=>{const file=source.files[0];if(!file)return;const form=new FormData();form.append('file',file);form.append('recipe_file',$('recipeFile').files[0]);$('replayButton').disabled=true;
-      try{const response=await fetch('/api/replay',{method:'POST',body:form});if(!response.ok){const data=await response.json();throw new Error(data.detail||'Recipe replay failed.');}download(await response.blob(),'importguard-replay.zip');$('replayMessage').className='message success';$('replayMessage').textContent=`Replay complete: ${response.headers.get('X-Accepted-Rows')} accepted, ${response.headers.get('X-Rejected-Rows')} rejected. No model request was made.`;$('replayMessage').hidden=false;}catch(error){$('replayMessage').className='message error';$('replayMessage').textContent=error.message;$('replayMessage').hidden=false;}finally{$('replayButton').disabled=false;}
+      try{
+        const response = await reviewedExport('/api/replay', form);
+        if (!response) return;
+        if(!response.ok){const data=await response.json();throw new Error(data.detail||'Recipe replay failed.');}download(await response.blob(),'importguard-replay.zip');$('replayMessage').className='message success';$('replayMessage').textContent=`Replay complete: ${response.headers.get('X-Accepted-Rows')} accepted, ${response.headers.get('X-Rejected-Rows')} rejected. No model request was made.`;$('replayMessage').hidden=false;}catch(error){$('replayMessage').className='message error';$('replayMessage').textContent=error.message;$('replayMessage').hidden=false;}finally{$('replayButton').disabled=false;}
     });source.click();
   });
-  $('resetButton').addEventListener('click',()=>{csvFile=null;profile=null;mappings=[];suggestions=[];previewExpanded=false;csvInput.value='';sourceActions?.classList.remove('has-file');$('fileName').textContent='No file selected';$('qualityIcon').classList.remove('is-ready');$('qualityIcon').textContent='·';qualityTitle.textContent='Waiting for a file';qualityDetails.textContent='Your file profile and row checks will appear here.';$('previewAction').disabled=true;$('previewAction').innerHTML='View profile rows <span aria-hidden="true">→</span>';$('profileSummary').hidden=true;$('approveMappings').checked=false;$('resultSummary').hidden=true;['profileError','mappingError','processError'].forEach(clearError);renderSchema(defaultSchema);updateProgress(0);});
+  $('resetButton').addEventListener('click',()=>{
+    $('enableDeduplication').checked = false;
+    $('deduplicationOptions').hidden = true;
+    $('duplicateKeyFields').replaceChildren();
+    $('duplicateStrategy').value = 'keep-first';
+    csvFile=null;profile=null;mappings=[];suggestions=[];previewExpanded=false;csvInput.value='';sourceActions?.classList.remove('has-file');$('fileName').textContent='No file selected';$('qualityIcon').classList.remove('is-ready');$('qualityIcon').textContent='·';qualityTitle.textContent='Waiting for a file';qualityDetails.textContent='Your file profile and row checks will appear here.';$('previewAction').disabled=true;$('previewAction').innerHTML='View profile rows <span aria-hidden="true">→</span>';$('profileSummary').hidden=true;$('approveMappings').checked=false;$('resultSummary').hidden=true;['profileError','mappingError','processError'].forEach(clearError);renderSchema(defaultSchema);updateProgress(0);});
   $('previewAction')?.addEventListener('click',()=>{if(!profile)return;previewExpanded=!previewExpanded;renderFileOverview(profile);});
   continueSourceButton?.addEventListener('click',()=>{updateProgress(1);$('schema-heading').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});});
   dataPreview && (dataPreview.innerHTML='<p class="preview-empty">Upload a CSV to preview its first rows.</p>');

@@ -129,6 +129,29 @@ Run the evaluation with:
 
     python -m pytest tests/test_mapping_evaluation.py -q -s
 
+### Reviewer-approved duplicate detection
+
+Duplicate detection is optional. Reviewers select one or more
+target fields as a composite key and choose a strategy:
+
+- `keep-first`: retain the first record in each duplicate group.
+- `keep-last`: retain the last record in each duplicate group.
+- `reject-all`: reject every record in each duplicate group.
+
+Duplicate detection compares transformed values among records
+that pass validation. Matching is exact, including blank values
+in optional key fields.
+
+Duplicate groups and original source row numbers are shown before
+approval. Excluded records remain available in rejected.csv with
+a rejection reason, so every input row is accounted for.
+
+The selected key fields and strategy are saved in recipe.json.
+Approval is not stored in the recipe. Replaying a recipe with
+deduplication requires a review of the current input.
+
+Existing recipes without deduplication remain supported.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

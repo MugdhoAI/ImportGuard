@@ -1,6 +1,7 @@
 """CSV API routes; uploads are processed in memory, export packages recorded."""
 
 import asyncio
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -12,7 +13,7 @@ from pydantic import ValidationError
 
 from app.api.accounts import GUEST_COOKIE, clear_session, current_user, get_viewer, require_user
 from app.config import settings
-from app.models.schemas import MappingEntry, TargetField
+from app.models.schemas import DeduplicationRule, MappingEntry, TargetField
 from app.services import store
 from app.services.csv_service import (
     CSVError,
@@ -201,12 +202,65 @@ async def mappings(
         raise HTTPException(502, "Meta request failed; manual mapping is still available.") from exc
 
 
+def review_duplicates(
+    parsed,
+    schema,
+    mappings,
+    rule,
+    *,
+    preview_only=False,
+    approval_token=None,
+):
+    """Preview duplicate groups or verify approval before processing."""
+    result, report = process_csv(
+        parsed, schema, mappings, deduplication=rule
+    )
+
+    if rule is None:
+        return result, report, None
+
+    payload = {
+        "input_sha256": parsed["sha256"],
+        "recipe": result["recipe"],
+        "duplicate_groups": result["duplicate_groups"],
+    }
+    token = hashlib.sha256(
+        json.dumps(
+            payload, sort_keys=True, ensure_ascii=False
+        ).encode("utf-8")
+    ).hexdigest()
+
+    if preview_only:
+        return result, report, {
+            "duplicate_groups": result["duplicate_groups"],
+            "approval_token": token,
+            "strategy": rule.strategy,
+        }
+
+    if approval_token != token:
+        raise CSVError(
+            "Review duplicate groups and approve the current rule before export."
+        )
+
+    result, report = process_csv(
+        parsed,
+        schema,
+        mappings,
+        deduplication=rule,
+        deduplication_approved=True,
+    )
+    return result, report, None
+
+
 @router.post("/api/process")
 async def process(
     request: Request,
     file: Annotated[UploadFile, File()],
     schema_data: Annotated[str, Form()],
     mappings_json: Annotated[str, Form()],
+    deduplication_json: Annotated[str | None, Form()] = None,
+    preview_only: Annotated[bool, Form()] = False,
+    approval_token: Annotated[str | None, Form()] = None,
 ):
     _api_limit(request, "process", settings.api_process_limit_per_window)
     async with PROCESSING_GATE:
@@ -214,7 +268,28 @@ async def process(
         schema = json_model(schema_data, list, "schema")
         mappings = json_model(mappings_json, list, "mappings")
         try:
-            result, report = process_csv(parsed, schema, mappings)
+            rule = (
+                json_model(
+                    deduplication_json,
+                    DeduplicationRule,
+                    "deduplication",
+                )
+                if deduplication_json is not None
+                else None
+            )
+            result, report, preview = review_duplicates(
+                parsed,
+                schema,
+                mappings,
+                rule,
+                preview_only=preview_only,
+                approval_token=approval_token,
+            )
+            if preview_only:
+                return JSONResponse(
+                    preview or {"duplicate_groups": []},
+                    headers={"Cache-Control": "no-store"},
+                )
             package = build_zip(result, schema)
             response = Response(
                 package,
@@ -241,6 +316,8 @@ async def replay(
     request: Request,
     file: Annotated[UploadFile, File()],
     recipe_file: Annotated[UploadFile, File()],
+    preview_only: Annotated[bool, Form()] = False,
+    approval_token: Annotated[str | None, Form()] = None,
 ):
     _api_limit(request, "replay", settings.api_replay_limit_per_window)
     async with PROCESSING_GATE:
@@ -252,7 +329,19 @@ async def replay(
             raise HTTPException(413, "Recipe exceeds the 64 KB limit.")
         try:
             recipe = load_recipe(raw_recipe)
-            result, report = process_csv(parsed, recipe.schema_fields, recipe.mappings)
+            result, report, preview = review_duplicates(
+                parsed,
+                recipe.schema_fields,
+                recipe.mappings,
+                recipe.deduplication,
+                preview_only=preview_only,
+                approval_token=approval_token,
+            )
+            if preview_only:
+                return JSONResponse(
+                    preview or {"duplicate_groups": []},
+                    headers={"Cache-Control": "no-store"},
+                )
         except CSVError as exc:
             raise HTTPException(422, str(exc)) from exc
         package = build_zip(result, recipe.schema_fields)
