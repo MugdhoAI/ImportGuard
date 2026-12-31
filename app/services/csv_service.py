@@ -160,6 +160,7 @@ def process_csv(
     accepted, rejected = [], []
     accepted_sources = []
     duplicate_groups = []
+    duplicate_rows_rejected = 0
 
     if deduplication is not None:
         target_names = {field.name for field in schema}
@@ -203,6 +204,20 @@ def process_csv(
                 "source_row_numbers": [
                     accepted_sources[index][0] for index in group
                 ],
+                "differing_fields": [
+                    field.name
+                    for field in schema
+                    if len({
+                        accepted[index][field.name] for index in group
+                    }) > 1
+                ],
+                "rows": [
+                    {
+                        "source_row_number": accepted_sources[index][0],
+                        "values": accepted[index],
+                    }
+                    for index in group
+                ],
             }
             for group in groups
         ]
@@ -212,6 +227,29 @@ def process_csv(
             deduplication,
             approved=deduplication_approved,
         )
+
+        duplicate_rows_rejected = len(excluded)
+        rejection_reasons = {}
+
+        for group in groups:
+            if deduplication.strategy == "keep-first":
+                kept = accepted_sources[group[0]][0]
+            elif deduplication.strategy == "keep-last":
+                kept = accepted_sources[group[-1]][0]
+            else:
+                kept = None
+
+            detail = (
+                f"kept source row {kept}"
+                if kept is not None
+                else "no row was kept"
+            )
+
+            for index in group:
+                if index in excluded:
+                    rejection_reasons[index] = (
+                        f"Duplicate record: {deduplication.strategy}; {detail}"
+                    )
 
         retained = []
         for index, record in enumerate(accepted):
@@ -225,7 +263,7 @@ def process_csv(
                     **source,
                     "_source_row_number": str(source_number),
                     "_errors": json.dumps(
-                        [f"Duplicate record: {deduplication.strategy}"],
+                        [rejection_reasons[index]],
                         ensure_ascii=False,
                     ),
                 }
@@ -247,6 +285,11 @@ def process_csv(
         "input_rows": parsed["row_count"],
         "accepted_rows": len(accepted),
         "rejected_rows": len(rejected),
+        "duplicate_groups": len(duplicate_groups),
+        "duplicate_rows_detected": sum(
+            len(group["source_row_numbers"]) for group in duplicate_groups
+        ),
+        "duplicate_rows_rejected": duplicate_rows_rejected,
         "input_sha256": parsed["sha256"],
         "recipe_version": 1,
         "mapping_count": len(mappings),

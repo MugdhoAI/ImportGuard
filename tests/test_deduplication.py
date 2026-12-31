@@ -151,6 +151,23 @@ def test_pipeline_preview_preserves_rows(csv_pipeline):
         {
             "key": {"email": "a@example.com"},
             "source_row_numbers": [2, 4],
+            "differing_fields": ["name"],
+            "rows": [
+                {
+                    "source_row_number": 2,
+                    "values": {
+                        "email": "a@example.com",
+                        "name": "Alice",
+                    },
+                },
+                {
+                    "source_row_number": 4,
+                    "values": {
+                        "email": "a@example.com",
+                        "name": "Alex",
+                    },
+                },
+            ],
         }
     ]
 
@@ -223,3 +240,67 @@ def test_recipe_round_trip(csv_pipeline):
 
     assert recipe.deduplication == rule
     assert "approved" not in recipe.deduplication.model_dump()
+
+
+@pytest.mark.parametrize(
+    ("strategy", "rejected_count", "reason"),
+    [
+        ("keep-first", 1, "kept source row 2"),
+        ("keep-last", 1, "kept source row 4"),
+        ("reject-all", 2, "no row was kept"),
+    ],
+)
+def test_duplicate_reporting(
+    csv_pipeline, strategy, rejected_count, reason
+):
+    import json
+
+    from app.services.csv_service import process_csv
+
+    rule = DeduplicationRule(
+        key_fields=["email"],
+        strategy=strategy,
+    )
+
+    result, report = process_csv(
+        *csv_pipeline,
+        deduplication=rule,
+        deduplication_approved=True,
+    )
+
+    assert report["duplicate_groups"] == 1
+    assert report["duplicate_rows_detected"] == 2
+    assert report["duplicate_rows_rejected"] == rejected_count
+
+    for row in result["rejected"]:
+        assert json.loads(row["_errors"]) == [
+            f"Duplicate record: {strategy}; {reason}"
+        ]
+
+
+def test_duplicate_report_without_approval(csv_pipeline):
+    from app.services.csv_service import process_csv
+
+    rule = DeduplicationRule(
+        key_fields=["email"],
+        strategy="keep-first",
+    )
+
+    _, report = process_csv(
+        *csv_pipeline,
+        deduplication=rule,
+    )
+
+    assert report["duplicate_groups"] == 1
+    assert report["duplicate_rows_detected"] == 2
+    assert report["duplicate_rows_rejected"] == 0
+
+
+def test_duplicate_report_without_rule(csv_pipeline):
+    from app.services.csv_service import process_csv
+
+    _, report = process_csv(*csv_pipeline)
+
+    assert report["duplicate_groups"] == 0
+    assert report["duplicate_rows_detected"] == 0
+    assert report["duplicate_rows_rejected"] == 0

@@ -144,6 +144,55 @@
       rows.textContent = `Source rows: ${group.source_row_numbers.join(', ')}`;
 
       section.append(heading, keys, rows);
+
+      const differingFields = group.differing_fields || [];
+      const records = group.rows || [];
+      const differences = document.createElement('p');
+
+      differences.textContent = differingFields.length
+        ? `Differing fields: ${differingFields.join(', ')}`
+        : 'All mapped field values are identical.';
+
+      section.append(differences);
+
+      if (records.length) {
+        const fields = Object.keys(records[0].values);
+        const wrapper = document.createElement('div');
+        wrapper.style.overflowX = 'auto';
+
+        const table = document.createElement('table');
+        const head = table.createTHead().insertRow();
+
+        ['Source row', ...fields].forEach(field => {
+          const th = document.createElement('th');
+          th.scope = 'col';
+          th.textContent = field;
+          head.append(th);
+        });
+
+        const body = table.createTBody();
+
+        records.forEach(record => {
+          const row = body.insertRow();
+          row.insertCell().textContent = record.source_row_number;
+
+          fields.forEach(field => {
+            const cell = row.insertCell();
+            const value = record.values[field] ?? '';
+
+            if (differingFields.includes(field)) {
+              const mark = document.createElement('mark');
+              mark.textContent = value || '(empty)';
+              cell.append(mark);
+            } else {
+              cell.textContent = value;
+            }
+          });
+        });
+
+        wrapper.append(table);
+        section.append(wrapper);
+      }
       container.append(section);
     });
 

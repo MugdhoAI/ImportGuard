@@ -87,6 +87,23 @@ def test_preview_returns_groups_without_export(client):
         {
             "key": {"email": "a@example.test"},
             "source_row_numbers": [2, 4],
+            "differing_fields": ["name"],
+            "rows": [
+                {
+                    "source_row_number": 2,
+                    "values": {
+                        "email": "a@example.test",
+                        "name": "Alice",
+                    },
+                },
+                {
+                    "source_row_number": 4,
+                    "values": {
+                        "email": "a@example.test",
+                        "name": "Alex",
+                    },
+                },
+            ],
         }
     ]
     assert response.json()["approval_token"]
