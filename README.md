@@ -129,10 +129,6 @@ Run the evaluation with:
 
     python -m pytest tests/test_mapping_evaluation.py -q -s
 
-## License
-
-MIT. See [LICENSE](LICENSE).
-
 ### Reviewer-approved duplicate detection
 
 Duplicate detection is optional. Reviewers select one or more
@@ -155,3 +151,7 @@ Approval is not stored in the recipe. Replaying a recipe with
 deduplication requires a review of the current input.
 
 Existing recipes without deduplication remain supported.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
