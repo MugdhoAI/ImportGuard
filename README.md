@@ -152,6 +152,10 @@ deduplication requires a review of the current input.
 
 Existing recipes without deduplication remain supported.
 
+## Contributing
+
+Contributions are welcome, including Winter of Code Social (WOCS) contributions. Start with the [labelled issues](https://github.com/MugdhoAI/ImportGuard/issues?q=is%3Aissue+is%3Aopen+label%3Awocs), star this repository, follow [@MugdhoAI](https://github.com/MugdhoAI), and wait for assignment before starting work. Read [CONTRIBUTING.md](CONTRIBUTING.md) for claiming rules, setup, tests, and the AI assistance policy.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
