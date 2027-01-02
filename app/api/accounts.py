@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from app.config import settings
-from app.services import auth, oauth, store
+from app.services import auth, oauth, store, webhooks
 from app.services import billing as billing_state
 
 router = APIRouter()
@@ -521,6 +521,7 @@ def _settings_context(user: dict[str, Any], session: dict[str, Any]) -> dict[str
         "current_session_id": session["id"],
         "oauth_options": oauth.options(),
         "oauth_accounts": store.list_oauth_accounts(user["id"]),
+        "webhook": store.get_webhook(user["id"]),
     }
 
 
@@ -537,6 +538,8 @@ def settings_page(request: Request):
         "oauth-linked": "OAuth provider linked to this account.",
         "oauth-cancelled": "OAuth linking was cancelled.",
         "oauth-unavailable": "OAuth linking is not configured on this server.",
+        "webhook": "Webhook settings saved.",
+        "webhook-test": "Test webhook event delivered.",
     }
     return _page(
         request,
@@ -564,6 +567,76 @@ def settings_profile(
             status=400,
         )
     return RedirectResponse("/settings?notice=profile", status_code=303)
+
+
+@router.post("/settings/webhook")
+def settings_webhook(
+    request: Request,
+    csrf_token: Annotated[str, Form()],
+    url: Annotated[str, Form()] = "",
+    secret: Annotated[str, Form()] = "",
+    events: Annotated[list[str] | None, Form()] = None,
+    enabled: Annotated[str | None, Form()] = None,
+):
+    ctx = require_csrf(request, csrf_token)
+    try:
+        validated_url = webhooks.validate_webhook_url(url)
+    except webhooks.WebhookValidationError as exc:
+        return _page(
+            request,
+            "settings.html",
+            {**_settings_context(ctx["user"], ctx["session"]), "error": str(exc)},
+            status=400,
+        )
+    selected_events = [e for e in (events or []) if e in webhooks.ALLOWED_EVENTS]
+    store.upsert_webhook(
+        ctx["user"]["id"],
+        url=validated_url,
+        events=selected_events,
+        enabled=enabled is not None,
+        secret=secret or None,
+    )
+    return RedirectResponse("/settings?notice=webhook", status_code=303)
+
+
+@router.post("/settings/webhook/test")
+def settings_webhook_test(
+    request: Request,
+    csrf_token: Annotated[str, Form()],
+):
+    ctx = require_csrf(request, csrf_token)
+    hook = store.get_webhook(ctx["user"]["id"])
+    if hook is None or not hook.get("url"):
+        return _page(
+            request,
+            "settings.html",
+            {
+                **_settings_context(ctx["user"], ctx["session"]),
+                "error": "Save a webhook URL first.",
+            },
+            status=400,
+        )
+    payload = webhooks.build_export_payload(
+        "export.completed",
+        export_id="test-export",
+        filename="sample.csv",
+        accepted_rows=10,
+        rejected_rows=0,
+    )
+    result = webhooks.deliver_webhook(hook["url"], payload)
+    status_label = f"ok ({result['status_code']})" if result["ok"] else "failed"
+    store.record_webhook_delivery(ctx["user"]["id"], status=status_label, error=result["error"])
+    if not result["ok"]:
+        return _page(
+            request,
+            "settings.html",
+            {
+                **_settings_context(ctx["user"], ctx["session"]),
+                "error": f"Test webhook failed: {result['error']}",
+            },
+            status=502,
+        )
+    return RedirectResponse("/settings?notice=webhook-test", status_code=303)
 
 
 @router.post("/settings/password")

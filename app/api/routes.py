@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from app.api.accounts import GUEST_COOKIE, clear_session, current_user, get_viewer, require_user
 from app.config import settings
 from app.models.schemas import DeduplicationRule, MappingEntry, TargetField
-from app.services import store
+from app.services import store, webhooks
 from app.services.csv_service import (
     CSVError,
     build_zip,
@@ -118,6 +118,21 @@ def maybe_record_export(
         )
         store.purge_expired_exports()
         response.headers["X-Export-Id"] = row["id"]
+        if identity["user_id"] is not None:
+            hook = store.get_webhook(identity["user_id"])
+            if hook and hook.get("enabled") and "export.completed" in hook.get("events", []):
+                payload = webhooks.build_export_payload(
+                    "export.completed",
+                    export_id=row["id"],
+                    filename=filename,
+                    accepted_rows=row["accepted_rows"],
+                    rejected_rows=row["rejected_rows"],
+                )
+                result = webhooks.deliver_webhook(hook["url"], payload)
+                status_label = f"ok ({result['status_code']})" if result["ok"] else "failed"
+                store.record_webhook_delivery(
+                    identity["user_id"], status=status_label, error=result["error"]
+                )
         if identity["issue_guest"] and identity["guest_token"]:
             response.set_cookie(
                 GUEST_COOKIE,
