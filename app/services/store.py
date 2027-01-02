@@ -62,6 +62,17 @@ CREATE TABLE IF NOT EXISTS team_members (
     status TEXT NOT NULL DEFAULT 'active',
     PRIMARY KEY (team_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS webhooks (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    secret_hash TEXT NULL,
+    events_json TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_status TEXT NULL,
+    last_error TEXT NULL,
+    last_delivered_at TEXT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS invitations (
     token TEXT PRIMARY KEY,
     team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
@@ -834,3 +845,90 @@ def admin_subscriptions(
             (limit, offset),
         ).fetchall()
         return {"total": int(total), "subscriptions": [dict(row) for row in rows]}
+
+
+def get_webhook(user_id: int, db_path: str | None = None) -> dict[str, Any] | None:
+    """Return account webhook settings without exposing the signing secret."""
+    import json
+
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT user_id, url, secret_hash, events_json, enabled, "
+            "last_status, last_error, last_delivered_at, updated_at "
+            "FROM webhooks WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "user_id": row["user_id"],
+        "url": row["url"],
+        "has_secret": bool(row["secret_hash"]),
+        "events": json.loads(row["events_json"]),
+        "enabled": bool(row["enabled"]),
+        "last_status": row["last_status"],
+        "last_error": row["last_error"],
+        "last_delivered_at": row["last_delivered_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def upsert_webhook(
+    user_id: int,
+    *,
+    url: str,
+    events: list[str],
+    enabled: bool,
+    secret: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Create or update an account's webhook configuration."""
+    import json
+
+    now = datetime.now(UTC).isoformat()
+    secret_hash = (
+        hashlib.sha256(secret.encode("utf-8")).hexdigest()
+        if secret and secret.strip()
+        else None
+    )
+    with _connect(db_path) as conn:
+        existing = conn.execute(
+            "SELECT secret_hash FROM webhooks WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        final_secret_hash = (
+            secret_hash
+            if secret_hash is not None
+            else (existing["secret_hash"] if existing else None)
+        )
+        conn.execute(
+            """
+            INSERT INTO webhooks (user_id, url, secret_hash, events_json, enabled, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                url = excluded.url,
+                secret_hash = excluded.secret_hash,
+                events_json = excluded.events_json,
+                enabled = excluded.enabled,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, url, final_secret_hash, json.dumps(events), 1 if enabled else 0, now),
+        )
+    return get_webhook(user_id, db_path=db_path) or {}
+
+
+def record_webhook_delivery(
+    user_id: int,
+    *,
+    status: str,
+    error: str | None = None,
+    db_path: str | None = None,
+) -> None:
+    """Record the latest webhook delivery status for an account."""
+    now = datetime.now(UTC).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE webhooks SET last_status = ?, last_error = ?, last_delivered_at = ? "
+            "WHERE user_id = ?",
+            (status, error, now, user_id),
+        )

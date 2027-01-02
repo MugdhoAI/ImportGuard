@@ -35,6 +35,26 @@
   {% endif %}
   </section>
   <section class="product-card"><h2>Connected sign-in providers</h2><p class="muted">Link a verified provider to sign in without your password. Linking requires the provider email to match this account.</p><div class="oauth-settings-list">{% for option in oauth_options %}{% set connected = (oauth_accounts | selectattr('provider', 'equalto', option.key) | list | length) > 0 %}{% if connected %}<span class="oauth-setting-row"><strong>{{ option.label }}</strong><span class="status-pill">Connected</span></span>{% elif option.configured %}<a class="button button-secondary" href="/auth/oauth/{{ option.key }}?next=/settings">Link {{ option.label }}</a>{% else %}<span class="oauth-setting-row is-unavailable"><strong>{{ option.label }}</strong><span>Server configuration required</span></span>{% endif %}{% endfor %}</div></section>
+  <section class="product-card"><h2>Export webhook</h2>
+    <p class="muted">Receive a signed HTTP POST when an export finishes. Account-only; secrets are never shown again.</p>
+    <form method="post" action="/settings/webhook">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <p><label class="auth-field" for="webhook-url">Webhook URL (https://)<input id="webhook-url" name="url" type="url" required placeholder="https://example.com/webhooks/importguard" value="{{ webhook.url if webhook else '' }}"></label></p>
+      <p><label class="auth-field" for="webhook-secret">Signing secret (optional{% if webhook and webhook.has_secret %}; configured, leave blank to keep{% endif %})<input id="webhook-secret" name="secret" type="password" autocomplete="new-password" maxlength="256"></label></p>
+      <p>
+        <label><input type="checkbox" name="events" value="export.completed" {% if not webhook or 'export.completed' in webhook.events %}checked{% endif %}> export.completed</label>
+        <label><input type="checkbox" name="events" value="export.failed" {% if webhook and 'export.failed' in webhook.events %}checked{% endif %}> export.failed</label>
+      </p>
+      <p><label><input type="checkbox" name="enabled" value="1" {% if not webhook or webhook.enabled %}checked{% endif %}> Enabled</label></p>
+      <p><button class="button button-secondary" type="submit">Save webhook</button></p>
+    </form>
+    {% if webhook %}
+    <form method="post" action="/settings/webhook/test">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <p><button class="button button-secondary" type="submit">Send test event</button>{% if webhook.last_status %} <span class="muted">Last delivery: {{ webhook.last_status }}{% if webhook.last_error %} ({{ webhook.last_error }}){% endif %}</span>{% endif %}</p>
+    </form>
+    {% endif %}
+  </section>
   <section class="product-card danger-zone"><h2>Delete my account</h2><p>Permanently removes your account, exports, teams you own alone, and sessions. This cannot be undone.</p>
     <form method="post" action="/auth/delete">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
