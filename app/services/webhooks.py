@@ -7,6 +7,7 @@ import hmac
 import ipaddress
 import json
 import socket
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -167,3 +168,38 @@ def deliver_webhook(
         "error": last_error,
         "attempts": max_retries + 1,
     }
+
+
+def dispatch_webhook_async(
+    url: str,
+    payload: dict[str, Any],
+    *,
+    user_id: int,
+    on_complete: Callable[[int, dict[str, Any]], None],
+    secret: str | None = None,
+    timeout: float = 5.0,
+    max_retries: int = 2,
+    backoff_base: float = 0.25,
+    allow_local_http: bool = False,
+    http_client: Callable[[str, bytes, dict[str, str], float], int] | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
+) -> threading.Thread:
+    """Deliver a webhook in a background daemon thread so request handlers are not blocked."""
+
+    def _run() -> None:
+        res = deliver_webhook(
+            url,
+            payload,
+            secret=secret,
+            timeout=timeout,
+            max_retries=max_retries,
+            backoff_base=backoff_base,
+            allow_local_http=allow_local_http,
+            http_client=http_client,
+            sleep_fn=sleep_fn,
+        )
+        on_complete(user_id, res)
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    return thread

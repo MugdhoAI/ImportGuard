@@ -128,10 +128,18 @@ def maybe_record_export(
                     accepted_rows=row["accepted_rows"],
                     rejected_rows=row["rejected_rows"],
                 )
-                result = webhooks.deliver_webhook(hook["url"], payload)
-                status_label = f"ok ({result['status_code']})" if result["ok"] else "failed"
-                store.record_webhook_delivery(
-                    identity["user_id"], status=status_label, error=result["error"]
+
+                def _record(uid: int, res: dict[str, Any]) -> None:
+                    status_label = f"ok ({res['status_code']})" if res["ok"] else "failed"
+                    store.record_webhook_delivery(
+                        uid, status=status_label, error=res["error"]
+                    )
+
+                webhooks.dispatch_webhook_async(
+                    hook["url"],
+                    payload,
+                    user_id=identity["user_id"],
+                    on_complete=_record,
                 )
         if identity["issue_guest"] and identity["guest_token"]:
             response.set_cookie(

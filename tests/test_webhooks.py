@@ -107,3 +107,39 @@ def test_store_webhook_redacts_secret(tmp_path) -> None:
     loaded = store.get_webhook(user["id"], db_path=db)
     assert loaded is not None
     assert loaded["last_status"] == "ok (200)"
+
+
+def test_dispatch_webhook_async_does_not_block_caller() -> None:
+    import threading
+    import time
+
+    started = threading.Event()
+    release = threading.Event()
+    completed: list[tuple[int, dict]] = []
+
+    def slow_client(url: str, body: bytes, headers: dict[str, str], timeout: float) -> int:
+        started.set()
+        release.wait(timeout=2.0)
+        return 202
+
+    payload = webhooks.build_export_payload(
+        "export.completed",
+        export_id="exp_async",
+        filename="async.csv",
+        accepted_rows=1,
+        rejected_rows=0,
+    )
+    t0 = time.monotonic()
+    thread = webhooks.dispatch_webhook_async(
+        "https://hooks.example.com/slow",
+        payload,
+        user_id=7,
+        on_complete=lambda uid, res: completed.append((uid, res)),
+        http_client=slow_client,
+    )
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.2
+    assert started.wait(timeout=1.0)
+    release.set()
+    thread.join(timeout=2.0)
+    assert completed == [(7, {"ok": True, "status_code": 202, "error": None, "attempts": 1})]
